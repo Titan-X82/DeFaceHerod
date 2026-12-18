@@ -1,0 +1,23 @@
+{
+  "name": "DeFaceHerod",
+  "tree": {
+    "$className": "DataModel",
+    "ReplicatedStorage": {
+      "DeFaceHerod": {
+        "$path": "src/shared"
+      }
+    },
+    "ServerScriptService": {
+      "DeFaceHerodServer": {
+        "$path": "src/server"
+      }
+    },
+    "StarterPlayer": {
+      "StarterPlayerScripts": {
+        "DeFaceHerodClient": {
+          "$path": "src/client"
+        }
+      }
+    }
+  }
+}
