@@ -1,23 +1,669 @@
-{
-  "name": "DeFaceHerod",
-  "tree": {
-    "$className": "DataModel",
-    "ReplicatedStorage": {
-      "DeFaceHerod": {
-        "$path": "src/shared"
-      }
-    },
-    "ServerScriptService": {
-      "DeFaceHerodServer": {
-        "$path": "src/server"
-      }
-    },
-    "StarterPlayer": {
-      "StarterPlayerScripts": {
-        "DeFaceHerodClient": {
-          "$path": "src/client"
-        }
-      }
+-- language: Lua, target: Roblox Da Hood, executor
+-- New Year themed menu | ESP + WH + Aimbot + Speed + Anim Pack
+-- Insert = toggle menu | RMB = aim | V = speed
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local TweenService = game:GetService("TweenService")
+local CoreGui = game:GetService("CoreGui")
+local Camera = workspace.CurrentCamera
+local LocalPlayer = Players.LocalPlayer
+
+-- ================== SETTINGS ==================
+local Settings = {
+    Aimbot = true,
+    AimKey = Enum.UserInputType.MouseButton2,
+    FOV = 130,
+    Smoothness = 0.16,
+    TeamCheck = true,
+    WallCheck = false,
+    TargetPart = "Head",
+    MaxDistance = 450,
+    ShowFOV = true,
+
+    ESP = true,
+    ESP_Box = true,
+    ESP_Name = true,
+    ESP_Distance = true,
+    ESP_Health = true,
+    ESP_Tracer = false,
+    ESP_MaxDist = 600,
+
+    Wallhack = true,
+
+    SpeedEnabled = true,
+    WalkSpeed = 28,
+    SpeedKey = Enum.KeyCode.V,
+
+    AnimPack = true,
+    Anims = {
+        idle = "http://www.roblox.com/asset/?id=10921295125",
+        walk = "http://www.roblox.com/asset/?id=10921301576",
+        run  = "http://www.roblox.com/asset/?id=10921306285",
+        jump = "http://www.roblox.com/asset/?id=10921322164",
+        fall = "http://www.roblox.com/asset/?id=10921321317",
     }
-  }
 }
+
+-- ================== RAINBOW (New Year palette) ==================
+local NYColors = {
+    Color3.fromRGB(255, 50, 50),    -- red
+    Color3.fromRGB(50, 200, 80),    -- green
+    Color3.fromRGB(255, 215, 60),   -- gold
+    Color3.fromRGB(255, 255, 255),  -- snow
+    Color3.fromRGB(180, 80, 255),   -- purple
+    Color3.fromRGB(50, 180, 255),   -- ice blue
+}
+local rainbowIndex = 1
+local rainbowTime = 0
+
+local function getRainbow()
+    rainbowTime = rainbowTime + 0.012
+    local t = (math.sin(rainbowTime) + 1) / 2
+    local i = math.floor(rainbowTime * 0.7) % #NYColors + 1
+    local nexti = i % #NYColors + 1
+    return NYColors[i]:Lerp(NYColors[nexti], t)
+end
+
+-- ================== FOV ==================
+local FOVCircle = Drawing.new("Circle")
+FOVCircle.Thickness = 1.5
+FOVCircle.NumSides = 64
+FOVCircle.Radius = Settings.FOV
+FOVCircle.Filled = false
+FOVCircle.Color = Color3.fromRGB(255, 80, 80)
+FOVCircle.Transparency = 0.35
+FOVCircle.Visible = Settings.ShowFOV
+
+-- ================== ESP ==================
+local ESPObjects = {}
+
+local function clearESP(player)
+    local t = ESPObjects[player]
+    if not t then return end
+    for _, v in pairs(t) do
+        if typeof(v) == "Instance" then
+            pcall(function() v:Destroy() end)
+        else
+            pcall(function() v:Remove() end)
+        end
+    end
+    ESPObjects[player] = nil
+end
+
+local function createESP(player)
+    if ESPObjects[player] then return end
+    local box = Drawing.new("Square")
+    box.Thickness = 1.2
+    box.Filled = false
+    box.Color = Color3.fromRGB(0, 255, 140)
+    box.Visible = false
+
+    local name = Drawing.new("Text")
+    name.Size = 14
+    name.Center = true
+    name.Outline = true
+    name.Color = Color3.fromRGB(255, 255, 255)
+    name.Visible = false
+
+    local dist = Drawing.new("Text")
+    dist.Size = 12
+    dist.Center = true
+    dist.Outline = true
+    dist.Color = Color3.fromRGB(200, 200, 200)
+    dist.Visible = false
+
+    local health = Drawing.new("Text")
+    health.Size = 12
+    health.Center = true
+    health.Outline = true
+    health.Color = Color3.fromRGB(0, 255, 100)
+    health.Visible = false
+
+    local tracer = Drawing.new("Line")
+    tracer.Thickness = 1
+    tracer.Color = Color3.fromRGB(0, 255, 140)
+    tracer.Visible = false
+
+    local highlight = Instance.new("Highlight")
+    highlight.FillTransparency = 0.7
+    highlight.OutlineTransparency = 0.3
+    highlight.FillColor = Color3.fromRGB(0, 255, 140)
+    highlight.OutlineColor = Color3.fromRGB(0, 255, 140)
+    highlight.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+    highlight.Enabled = false
+
+    ESPObjects[player] = {
+        box = box, name = name, dist = dist,
+        health = health, tracer = tracer, highlight = highlight
+    }
+end
+
+-- ================== UTILS ==================
+local function isAlive(plr)
+    local char = plr.Character
+    if not char then return false end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    return hum and hum.Health > 0
+end
+
+local function getPart(char, name)
+    return char:FindFirstChild(name) or char:FindFirstChild("HumanoidRootPart")
+end
+
+local function isVisible(part)
+    if not Settings.WallCheck then return true end
+    local origin = Camera.CFrame.Position
+    local dir = part.Position - origin
+    local params = RaycastParams.new()
+    params.FilterDescendantsInstances = {LocalPlayer.Character, Camera}
+    params.FilterType = Enum.RaycastFilterType.Blacklist
+    local result = workspace:Raycast(origin, dir, params)
+    return result == nil or result.Instance:IsDescendantOf(part.Parent)
+end
+
+local function getClosest()
+    local closest, shortest = nil, Settings.FOV
+    local mouse = UserInputService:GetMouseLocation()
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr ~= LocalPlayer and isAlive(plr) then
+            if Settings.TeamCheck and plr.Team == LocalPlayer.Team then continue end
+            local part = getPart(plr.Character, Settings.TargetPart)
+            if part then
+                local pos, onScreen = Camera:WorldToViewportPoint(part.Position)
+                if onScreen then
+                    local d2 = (Vector2.new(pos.X, pos.Y) - mouse).Magnitude
+                    local d3 = (part.Position - Camera.CFrame.Position).Magnitude
+                    if d2 < shortest and d3 <= Settings.MaxDistance and isVisible(part) then
+                        shortest = d2
+                        closest = part
+                    end
+                end
+            end
+        end
+    end
+    return closest
+end
+
+-- ================== ANIM PACK ==================
+local function applyAnimPack(char)
+    if not Settings.AnimPack then return end
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+    local animate = char:FindFirstChild("Animate")
+    if animate then animate:Destroy() end
+
+    local function load(id)
+        local anim = Instance.new("Animation")
+        anim.AnimationId = id
+        return hum:LoadAnimation(anim)
+    end
+
+    local tracks = {
+        idle = load(Settings.Anims.idle),
+        walk = load(Settings.Anims.walk),
+        run  = load(Settings.Anims.run),
+        jump = load(Settings.Anims.jump),
+        fall = load(Settings.Anims.fall),
+    }
+    tracks.idle.Looped = true
+    tracks.walk.Looped = true
+    tracks.run.Looped = true
+    tracks.idle:Play()
+
+    hum.Running:Connect(function(speed)
+        if speed > 0.1 then
+            if speed > 18 then
+                tracks.walk:Stop()
+                if not tracks.run.IsPlaying then tracks.run:Play() end
+            else
+                tracks.run:Stop()
+                if not tracks.walk.IsPlaying then tracks.walk:Play() end
+            end
+            tracks.idle:Stop()
+        else
+            tracks.walk:Stop()
+            tracks.run:Stop()
+            if not tracks.idle.IsPlaying then tracks.idle:Play() end
+        end
+    end)
+    hum.Jumping:Connect(function() tracks.jump:Play(0.1) end)
+    hum.FreeFalling:Connect(function() tracks.fall:Play(0.1) end)
+end
+
+-- ================== INPUT ==================
+local speedActive = false
+local aiming = false
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Settings.SpeedKey then speedActive = true end
+    if input.UserInputType == Settings.AimKey then aiming = true end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.KeyCode == Settings.SpeedKey then speedActive = false end
+    if input.UserInputType == Settings.AimKey then aiming = false end
+end)
+
+local function onCharacter(char)
+    task.wait(0.4)
+    applyAnimPack(char)
+end
+if LocalPlayer.Character then onCharacter(LocalPlayer.Character) end
+LocalPlayer.CharacterAdded:Connect(onCharacter)
+
+-- ================== GUI (New Year) ==================
+local ScreenGui = Instance.new("ScreenGui")
+ScreenGui.Name = "NYDaHood"
+ScreenGui.ResetOnSpawn = false
+ScreenGui.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+pcall(function() ScreenGui.Parent = CoreGui end)
+if not ScreenGui.Parent then ScreenGui.Parent = LocalPlayer:WaitForChild("PlayerGui") end
+
+local Main = Instance.new("Frame")
+Main.Name = "Main"
+Main.Size = UDim2.new(0, 520, 0, 340)
+Main.Position = UDim2.new(0.5, -260, 0.5, -170)
+Main.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+Main.BorderSizePixel = 0
+Main.Active = true
+Main.Draggable = true
+Main.Parent = ScreenGui
+
+local UICorner = Instance.new("UICorner")
+UICorner.CornerRadius = UDim.new(0, 10)
+UICorner.Parent = Main
+
+local Stroke = Instance.new("UIStroke")
+Stroke.Thickness = 2
+Stroke.Color = Color3.fromRGB(255, 80, 80)
+Stroke.Parent = Main
+
+-- Title bar
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 36)
+TitleBar.BackgroundColor3 = Color3.fromRGB(28, 28, 36)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = Main
+
+local TitleCorner = Instance.new("UICorner")
+TitleCorner.CornerRadius = UDim.new(0, 10)
+TitleCorner.Parent = TitleBar
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(1, -50, 1, 0)
+Title.Position = UDim2.new(0, 14, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "❄  Da Hood  •  New Year  🎄"
+Title.TextColor3 = Color3.fromRGB(255, 255, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 16
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 32, 0, 32)
+CloseBtn.Position = UDim2.new(1, -34, 0, 2)
+CloseBtn.BackgroundTransparency = 1
+CloseBtn.Text = "✕"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 120, 120)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 16
+CloseBtn.Parent = TitleBar
+
+-- Left category buttons
+local Left = Instance.new("Frame")
+Left.Size = UDim2.new(0, 130, 1, -46)
+Left.Position = UDim2.new(0, 8, 0, 42)
+Left.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+Left.BorderSizePixel = 0
+Left.Parent = Main
+
+local LeftCorner = Instance.new("UICorner")
+LeftCorner.CornerRadius = UDim.new(0, 8)
+LeftCorner.Parent = Left
+
+local categories = {"Боевые", "Визуалы", "Движение", "Общее"}
+local categoryButtons = {}
+local currentCategory = "Боевые"
+
+for i, name in ipairs(categories) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -12, 0, 32)
+    btn.Position = UDim2.new(0, 6, 0, 8 + (i-1)*38)
+    btn.BackgroundColor3 = Color3.fromRGB(36, 36, 48)
+    btn.Text = name
+    btn.TextColor3 = Color3.fromRGB(220, 220, 220)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 14
+    btn.Parent = Left
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+    categoryButtons[name] = btn
+end
+
+-- Right content panel
+local Right = Instance.new("ScrollingFrame")
+Right.Size = UDim2.new(1, -150, 1, -46)
+Right.Position = UDim2.new(0, 142, 0, 42)
+Right.BackgroundColor3 = Color3.fromRGB(24, 24, 32)
+Right.BorderSizePixel = 0
+Right.ScrollBarThickness = 4
+Right.ScrollBarImageColor3 = Color3.fromRGB(255, 100, 100)
+Right.CanvasSize = UDim2.new(0, 0, 0, 500)
+Right.Parent = Main
+
+local RightCorner = Instance.new("UICorner")
+RightCorner.CornerRadius = UDim.new(0, 8)
+RightCorner.Parent = Right
+
+local Content = Instance.new("Frame")
+Content.Size = UDim2.new(1, -12, 0, 480)
+Content.Position = UDim2.new(0, 6, 0, 6)
+Content.BackgroundTransparency = 1
+Content.Parent = Right
+
+-- UI Helpers
+local function makeToggle(parent, y, text, default, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 30)
+    frame.Position = UDim2.new(0, 0, 0, y)
+    frame.BackgroundTransparency = 1
+    frame.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -60, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(230, 230, 230)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 46, 0, 22)
+    btn.Position = UDim2.new(1, -50, 0.5, -11)
+    btn.BackgroundColor3 = default and Color3.fromRGB(50, 180, 80) or Color3.fromRGB(60, 60, 70)
+    btn.Text = default and "ON" or "OFF"
+    btn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    btn.Font = Enum.Font.GothamBold
+    btn.TextSize = 12
+    btn.Parent = frame
+    local c = Instance.new("UICorner")
+    c.CornerRadius = UDim.new(0, 6)
+    c.Parent = btn
+
+    local state = default
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        btn.BackgroundColor3 = state and Color3.fromRGB(50, 180, 80) or Color3.fromRGB(60, 60, 70)
+        btn.Text = state and "ON" or "OFF"
+        callback(state)
+    end)
+    return frame
+end
+
+local function makeSlider(parent, y, text, min, max, default, callback)
+    local frame = Instance.new("Frame")
+    frame.Size = UDim2.new(1, 0, 0, 46)
+    frame.Position = UDim2.new(0, 0, 0, y)
+    frame.BackgroundTransparency = 1
+    frame.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 18)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. tostring(default)
+    label.TextColor3 = Color3.fromRGB(230, 230, 230)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = frame
+
+    local bar = Instance.new("Frame")
+    bar.Size = UDim2.new(1, 0, 0, 8)
+    bar.Position = UDim2.new(0, 0, 0, 28)
+    bar.BackgroundColor3 = Color3.fromRGB(45, 45, 55)
+    bar.BorderSizePixel = 0
+    bar.Parent = frame
+    local bc = Instance.new("UICorner")
+    bc.CornerRadius = UDim.new(0, 4)
+    bc.Parent = bar
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((default - min) / (max - min), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(255, 90, 90)
+    fill.BorderSizePixel = 0
+    fill.Parent = bar
+    local fc = Instance.new("UICorner")
+    fc.CornerRadius = UDim.new(0, 4)
+    fc.Parent = fill
+
+    local dragging = false
+    bar.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = true end
+    end)
+    UserInputService.InputEnded:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then dragging = false end
+    end)
+    UserInputService.InputChanged:Connect(function(input)
+        if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+            local rel = math.clamp((input.Position.X - bar.AbsolutePosition.X) / bar.AbsoluteSize.X, 0, 1)
+            local val = math.floor(min + (max - min) * rel)
+            fill.Size = UDim2.new(rel, 0, 1, 0)
+            label.Text = text .. ": " .. val
+            callback(val)
+        end
+    end)
+    return frame
+end
+
+-- Build pages
+local pages = {}
+
+local function clearContent()
+    for _, c in ipairs(Content:GetChildren()) do
+        c:Destroy()
+    end
+end
+
+local function showCombat()
+    clearContent()
+    local y = 4
+    makeToggle(Content, y, "Aimbot", Settings.Aimbot, function(v) Settings.Aimbot = v end) y = y + 34
+    makeToggle(Content, y, "Show FOV", Settings.ShowFOV, function(v) Settings.ShowFOV = v end) y = y + 34
+    makeToggle(Content, y, "Team Check", Settings.TeamCheck, function(v) Settings.TeamCheck = v end) y = y + 34
+    makeToggle(Content, y, "Wall Check", Settings.WallCheck, function(v) Settings.WallCheck = v end) y = y + 34
+    makeSlider(Content, y, "FOV", 40, 300, Settings.FOV, function(v) Settings.FOV = v end) y = y + 52
+    makeSlider(Content, y, "Smoothness", 0, 100, math.floor(Settings.Smoothness * 100), function(v) Settings.Smoothness = v / 100 end) y = y + 52
+    makeSlider(Content, y, "Max Distance", 50, 800, Settings.MaxDistance, function(v) Settings.MaxDistance = v end)
+end
+
+local function showVisuals()
+    clearContent()
+    local y = 4
+    makeToggle(Content, y, "ESP", Settings.ESP, function(v) Settings.ESP = v end) y = y + 34
+    makeToggle(Content, y, "ESP Box", Settings.ESP_Box, function(v) Settings.ESP_Box = v end) y = y + 34
+    makeToggle(Content, y, "ESP Name", Settings.ESP_Name, function(v) Settings.ESP_Name = v end) y = y + 34
+    makeToggle(Content, y, "ESP Distance", Settings.ESP_Distance, function(v) Settings.ESP_Distance = v end) y = y + 34
+    makeToggle(Content, y, "ESP Health", Settings.ESP_Health, function(v) Settings.ESP_Health = v end) y = y + 34
+    makeToggle(Content, y, "ESP Tracer", Settings.ESP_Tracer, function(v) Settings.ESP_Tracer = v end) y = y + 34
+    makeToggle(Content, y, "Wallhack", Settings.Wallhack, function(v) Settings.Wallhack = v end) y = y + 34
+    makeSlider(Content, y, "ESP Max Dist", 100, 1000, Settings.ESP_MaxDist, function(v) Settings.ESP_MaxDist = v end)
+end
+
+local function showMovement()
+    clearContent()
+    local y = 4
+    makeToggle(Content, y, "Speed Enabled", Settings.SpeedEnabled, function(v) Settings.SpeedEnabled = v end) y = y + 34
+    makeSlider(Content, y, "Walk Speed", 16, 80, Settings.WalkSpeed, function(v) Settings.WalkSpeed = v end) y = y + 52
+    makeToggle(Content, y, "Animation Pack", Settings.AnimPack, function(v) Settings.AnimPack = v end)
+end
+
+local function showGeneral()
+    clearContent()
+    local y = 4
+    local info = Instance.new("TextLabel")
+    info.Size = UDim2.new(1, 0, 0, 120)
+    info.Position = UDim2.new(0, 0, 0, y)
+    info.BackgroundTransparency = 1
+    info.Text = "Da Hood New Year Script\n\nInsert — открыть/закрыть меню\nПКМ — аимбот\nV — скорость\n\nРадуга в новогодних цветах\nКрасный • Зелёный • Золото • Снег"
+    info.TextColor3 = Color3.fromRGB(200, 200, 210)
+    info.Font = Enum.Font.Gotham
+    info.TextSize = 13
+    info.TextXAlignment = Enum.TextXAlignment.Left
+    info.TextYAlignment = Enum.TextYAlignment.Top
+    info.Parent = Content
+end
+
+-- Category switch
+local function setCategory(name)
+    currentCategory = name
+    for n, btn in pairs(categoryButtons) do
+        btn.BackgroundColor3 = (n == name) and Color3.fromRGB(60, 40, 50) or Color3.fromRGB(36, 36, 48)
+    end
+    if name == "Боевые" then showCombat()
+    elseif name == "Визуалы" then showVisuals()
+    elseif name == "Движение" then showMovement()
+    else showGeneral() end
+end
+
+for name, btn in pairs(categoryButtons) do
+    btn.MouseButton1Click:Connect(function() setCategory(name) end)
+end
+setCategory("Боевые")
+
+-- Close / Toggle
+local menuOpen = true
+CloseBtn.MouseButton1Click:Connect(function()
+    menuOpen = false
+    Main.Visible = false
+end)
+
+UserInputService.InputBegan:Connect(function(input, gp)
+    if gp then return end
+    if input.KeyCode == Enum.KeyCode.Insert then
+        menuOpen = not menuOpen
+        Main.Visible = menuOpen
+    end
+end)
+
+-- ================== MAIN LOOP ==================
+RunService.RenderStepped:Connect(function()
+    -- Rainbow stroke
+    Stroke.Color = getRainbow()
+    Title.TextColor3 = getRainbow()
+
+    -- FOV
+    FOVCircle.Position = UserInputService:GetMouseLocation()
+    FOVCircle.Radius = Settings.FOV
+    FOVCircle.Color = getRainbow()
+    FOVCircle.Visible = Settings.ShowFOV and Settings.Aimbot
+
+    -- Speed
+    local char = LocalPlayer.Character
+    if char and Settings.SpeedEnabled then
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if hum then
+            hum.WalkSpeed = (speedActive and Settings.WalkSpeed) or 16
+        end
+    end
+
+    -- Aimbot
+    if Settings.Aimbot and aiming then
+        local target = getClosest()
+        if target then
+            local cur = Camera.CFrame
+            local des = CFrame.new(cur.Position, target.Position)
+            Camera.CFrame = cur:Lerp(des, 1 - Settings.Smoothness)
+        end
+    end
+
+    -- ESP + WH
+    for _, plr in ipairs(Players:GetPlayers()) do
+        if plr == LocalPlayer then continue end
+        if not ESPObjects[plr] then createESP(plr) end
+        local objs = ESPObjects[plr]
+        local pchar = plr.Character
+        local alive = isAlive(plr)
+
+        if not alive or not pchar then
+            objs.box.Visible = false
+            objs.name.Visible = false
+            objs.dist.Visible = false
+            objs.health.Visible = false
+            objs.tracer.Visible = false
+            objs.highlight.Enabled = false
+            continue
+        end
+
+        local root = pchar:FindFirstChild("HumanoidRootPart")
+        local hum = pchar:FindFirstChildOfClass("Humanoid")
+        if not root or not hum then continue end
+
+        local pos, onScreen = Camera:WorldToViewportPoint(root.Position)
+        local dist3d = (root.Position - Camera.CFrame.Position).Magnitude
+
+        if Settings.Wallhack then
+            objs.highlight.Parent = pchar
+            objs.highlight.Adornee = pchar
+            objs.highlight.Enabled = true
+            objs.highlight.FillColor = getRainbow()
+            objs.highlight.OutlineColor = getRainbow()
+        else
+            objs.highlight.Enabled = false
+        end
+
+        if Settings.ESP and onScreen and dist3d <= Settings.ESP_MaxDist then
+            local size = math.clamp(1800 / dist3d, 8, 40)
+            local x, y = pos.X, pos.Y
+            local col = getRainbow()
+
+            if Settings.ESP_Box then
+                objs.box.Size = Vector2.new(size * 0.8, size * 1.4)
+                objs.box.Position = Vector2.new(x - objs.box.Size.X/2, y - objs.box.Size.Y/2)
+                objs.box.Color = col
+                objs.box.Visible = true
+            else objs.box.Visible = false end
+
+            if Settings.ESP_Name then
+                objs.name.Text = plr.Name
+                objs.name.Position = Vector2.new(x, y - size * 0.85)
+                objs.name.Visible = true
+            else objs.name.Visible = false end
+
+            if Settings.ESP_Distance then
+                objs.dist.Text = math.floor(dist3d) .. "m"
+                objs.dist.Position = Vector2.new(x, y + size * 0.75)
+                objs.dist.Visible = true
+            else objs.dist.Visible = false end
+
+            if Settings.ESP_Health then
+                objs.health.Text = math.floor(hum.Health) .. " HP"
+                objs.health.Position = Vector2.new(x, y + size * 0.95)
+                objs.health.Color = Color3.fromRGB(255 - hum.Health*2.55, hum.Health*2.55, 40)
+                objs.health.Visible = true
+            else objs.health.Visible = false end
+
+            if Settings.ESP_Tracer then
+                objs.tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+                objs.tracer.To = Vector2.new(x, y + size * 0.7)
+                objs.tracer.Color = col
+                objs.tracer.Visible = true
+            else objs.tracer.Visible = false end
+        else
+            objs.box.Visible = false
+            objs.name.Visible = false
+            objs.dist.Visible = false
+            objs.health.Visible = false
+            objs.tracer.Visible = false
+        end
+    end
+end)
+
+Players.PlayerRemoving:Connect(clearESP)
+
+print("[DaHood NY] loaded | Insert = menu | RMB = aim | V = speed")
